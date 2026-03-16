@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Retro Football: Pro Edition</title>
+    <style>
+        body {
+            margin: 0; padding: 0;
+            background-color: #1a1a1a;
+            display: flex; justify-content: center; align-items: center;
+            height: 100vh; color: white;
+            font-family: 'Courier New', sans-serif; overflow: hidden;
+        }
+        #setup-screen {
+            text-align: center; background: #333; padding: 30px;
+            border: 4px solid #fff; max-width: 700px;
+            box-shadow: 0 0 30px rgba(0,0,0,0.8);
+        }
+        .section-label { margin-top: 20px; font-weight: bold; color: #aaa; text-transform: uppercase; }
+        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+        .difficulty-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-top: 10px; }
+        button {
+            background: #444; color: white; border: 1px solid #777;
+            padding: 10px; cursor: pointer; transition: 0.2s; font-family: 'Courier New';
+        }
+        button:hover { background: #666; border-color: #fff; }
+        button.selected { background: #fff; color: #000; font-weight: bold; }
+        #start-btn { margin-top: 30px; padding: 15px 40px; font-size: 20px; background: #4a8f30; border-color: #fff; width: 100%; }
+        canvas { border: 4px solid #fff; background-color: #4a8f30; display: none; }
+        #ui { position: absolute; top: 20px; text-align: center; width: 100%; pointer-events: none; display: none; }
+        #highScore { color: #ffeb3b; font-size: 14px; }
+    </style>
+</head>
+<body>
+
+    <div id="setup-screen">
+        <h1 style="margin-top:0">RETRO FOOTBALL</h1>
+        <div id="highScore">Personal Best: 0</div>
+        
+        <div class="section-label">1. Choose Difficulty</div>
+        <div class="difficulty-grid">
+            <button onclick="setDiff('easy', this)">EASY</button>
+            <button onclick="setDiff('medium', this)" class="selected">MEDIUM</button>
+            <button onclick="setDiff('hard', this)">HARD</button>
+        </div>
+
+        <div class="section-label">2. Select Your Team</div>
+        <div class="grid" id="teamGrid"></div>
+
+        <button id="start-btn" onclick="initGame()">START GAME</button>
+    </div>
+
+    <div id="ui">
+        <h2 id="teamNameDisplay">TEAM</h2>
+        <div id="phaseIndicator" style="font-weight: bold; padding: 5px; background: rgba(0,0,0,0.5); display: inline-block;">OFFENSE</div>
+        <h3 id="scoreDisplay">Score: 0</h3>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="400"></canvas>
+
+    <script>
+        const teams = [
+            { name: "Bills", color: "#00338D" }, { name: "Dolphins", color: "#008E97" },
+            { name: "Patriots", color: "#002244" }, { name: "Jets", color: "#125740" },
+            { name: "Ravens", color: "#241773" }, { name: "Bengals", color: "#FB4F14" },
+            { name: "Browns", color: "#311D00" }, { name: "Steelers", color: "#FFB612" },
+            { name: "Texans", color: "#03202F" }, { name: "Colts", color: "#002C5F" },
+            { name: "Jaguars", color: "#006778" }, { name: "Titans", color: "#4B92DB" },
+            { name: "Broncos", color: "#FB4F14" }, { name: "Chiefs", color: "#E31837" },
+            { name: "Raiders", color: "#A5ACAF" }, { name: "Chargers", color: "#0080C6" }
+        ];
+
+        let selectedTeam = teams[0];
+        let difficulty = 'medium';
+        let spawnRate = 40; // Higher = fewer players
+        let baseSpeed = 5;
+
+        // Load High Score
+        let savedBest = localStorage.getItem('retroFB_Best') || 0;
+        document.getElementById('highScore').innerText = "Personal Best: " + savedBest;
+
+        const grid = document.getElementById('teamGrid');
+        teams.forEach(team => {
+            let btn = document.createElement('button');
+            btn.innerText = team.name;
+            btn.onclick = () => {
+                document.querySelectorAll('.grid button').forEach(b => b.classList.remove('selected'));
+                btn.classList.add('selected');
+                selectedTeam = team;
+            };
+            grid.appendChild(btn);
+        });
+
+        function setDiff(val, btn) {
+            difficulty = val;
+            if(val === 'easy') { baseSpeed = 4; spawnRate = 80; } // Very few players
+            if(val === 'medium') { baseSpeed = 6; spawnRate = 45; }
+            if(val === 'hard') { baseSpeed = 9; spawnRate = 25; } // Many players
+            
+            document.querySelectorAll('.difficulty-grid button').forEach(b => b.classList.remove('selected'));
+            btn.classList.add('selected');
+        }
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        let score = 0, gameActive = false, isOffense = true;
+        let progressCounter = 0;
+        const player = { x: 50, y: 200, width: 30, height: 30, speed: 7 };
+        let defenders = [], yardLines = [0, 150, 300, 450, 600, 750];
+        let cpuRunner = { active: false, x: 0, y: 0 };
+
+        const keys = {};
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        function initGame() {
+            document.getElementById('setup-screen').style.display = 'none';
+            canvas.style.display = 'block';
+            document.getElementById('ui').style.display = 'block';
+            document.getElementById('teamNameDisplay').innerText = selectedTeam.name;
+            document.getElementById('teamNameDisplay').style.color = selectedTeam.color;
+            gameActive = true;
+            loop();
+        }
+
+        function switchMode(mode) {
+            isOffense = (mode === 'OFFENSE');
+            defenders = []; cpuRunner.active = false; progressCounter = 0;
+            const pi = document.getElementById('phaseIndicator');
+            pi.innerText = isOffense ? "OFFENSE: RUN TO ENDZONE" : "DEFENSE: TACKLE THE BALL CARRIER";
+            pi.style.color = isOffense ? selectedTeam.color : "#ff4444";
+        }
+
+        function update() {
+            if (!gameActive) return;
+
+            if (keys['ArrowUp'] || keys['KeyW']) player.y -= player.speed;
+            if (keys['ArrowDown'] || keys['KeyS']) player.y += player.speed;
+            player.y = Math.max(0, Math.min(canvas.height - 30, player.y));
+
+            yardLines = yardLines.map(x => (x - baseSpeed < -50) ? canvas.width : x - baseSpeed);
+
+            if (isOffense) {
+                progressCounter++;
+                // Easy difficulty spawns players much less often
+                if (progressCounter % spawnRate === 0) {
+                    defenders.push({ x: canvas.width, y: Math.random() * 370, w: 30, h: 30 });
+                }
+                defenders.forEach((d, i) => {
+                    d.x -= (baseSpeed + 2);
+                    if (checkCollision(player, {x:d.x, y:d.y, width:d.w, height:d.h})) handleGameOver();
+                });
+                if (progressCounter > 400) {
+                    score++;
+                    document.getElementById('scoreDisplay').innerText = "Score: " + score;
+                    switchMode('DEFENSE');
+                }
+            } else {
+                if (!cpuRunner.active) { cpuRunner.active = true; cpuRunner.x = canvas.width; cpuRunner.y = 200; }
+                cpuRunner.x -= (baseSpeed + 1);
+                cpuRunner.y += (player.y > cpuRunner.y) ? (baseSpeed/2.5) : -(baseSpeed/2.5);
+                if (checkCollision(player, {x:cpuRunner.x, y:cpuRunner.y, width:30, height:30})) switchMode('OFFENSE');
+                if (cpuRunner.x < 0) handleGameOver();
+            }
+        }
+
+        function handleGameOver() {
+            gameActive = false;
+            if (score > savedBest) {
+                localStorage.setItem('retroFB_Best', score);
+            }
+        }
+
+        function draw() {
+            ctx.fillStyle = '#4a8f30'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = 'rgba(255,255,255,0.3)';
+            yardLines.forEach(x => ctx.fillRect(x, 0, 5, canvas.height));
+
+            ctx.fillStyle = isOffense ? selectedTeam.color : "#d32f2f";
+            ctx.fillRect(player.x, player.y, 30, 30);
+            ctx.fillStyle = "silver"; ctx.fillRect(player.x + (isOffense?20:0), player.y+5, 8, 20);
+
+            if (isOffense) {
+                ctx.fillStyle = "#d32f2f";
+                defenders.forEach(d => ctx.fillRect(d.x, d.y, 30, 30));
+            } else {
+                ctx.fillStyle = "#00ccff";
+                ctx.fillRect(cpuRunner.x, cpuRunner.y, 30, 30);
+            }
+
+            if (!gameActive) {
+                ctx.fillStyle = "rgba(0,0,0,0.8)"; ctx.fillRect(0,0,800,400);
+                ctx.fillStyle = "white"; ctx.textAlign = "center";
+                ctx.font = "30px Courier"; ctx.fillText("GAME OVER", 400, 200);
+                ctx.fillText("Press SPACE to Restart", 400, 260);
+            }
+        }
+
+        function checkCollision(a, b) {
+            return a.x < b.x + b.width && a.x + 30 > b.x && a.y < b.y + b.height && a.y + 30 > b.y;
+        }
+
+        function loop() {
+            update(); draw();
+            if (gameActive) requestAnimationFrame(loop);
+        }
+
+        window.addEventListener('keydown', e => { if (!gameActive && e.code === 'Space') location.reload(); });
+    </script>
+</body>
+</html>
